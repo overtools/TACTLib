@@ -4,7 +4,7 @@ using static TACTLib.Core.Product.Tank.ContentManifestFile;
 namespace TACTLib.Core.Product.Tank.CMF
 {
     [ManifestCrypto(AutoDetectVersion = true, Product = TACTProduct.Overwatch)]
-    public class ProCMF_37734 : ICMFEncryptionProc
+    public class ProCMF_37679 : ICMFEncryptionProc
     {
         public byte[] Key(CMFHeader header, int length)
         {
