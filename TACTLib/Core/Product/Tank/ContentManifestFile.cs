@@ -21,7 +21,7 @@ namespace TACTLib.Core.Product.Tank {
         }
 
         [StructLayout(LayoutKind.Sequential, Pack = 1)]
-        public struct HashData23 { // version 23
+        public struct HashData23 { // up to version 23
             public ulong GUID;
             public uint Size;
             public CKey ContentKey;
@@ -37,7 +37,33 @@ namespace TACTLib.Core.Product.Tank {
         }
 
         [StructLayout(LayoutKind.Sequential, Pack = 4)]
-        public struct CMFHeader25 { // 1.22+
+        public struct CMFHeader22 { // up to 1.29
+            public uint m_buildVersionRaw;
+            public uint m_unk04;
+            public uint m_unk08;
+            public uint m_unk0C;
+            public uint m_unk10;
+            public int m_dataCount;
+            public uint m_unk1C;
+            public int m_entryCount;
+            public uint m_magic;
+        
+            public CMFHeader Upgrade() {
+                return new CMFHeader {
+                    // todo: why did they start shifting in 1.28
+                    // no builds are higher than 65535 in this range, so use that as the heuristic
+                    m_buildVersion = m_buildVersionRaw > ushort.MaxValue ? 
+                        m_buildVersionRaw >> 8 : 
+                        m_buildVersionRaw,
+                    m_dataCount = m_dataCount,
+                    m_entryCount = m_entryCount,
+                    m_magic = m_magic
+                };
+            }
+        }
+
+        [StructLayout(LayoutKind.Sequential, Pack = 4)]
+        public struct CMFHeader23 { // 1.30+
             public uint m_buildVersion;
             public uint m_unk04;
             public uint m_unk08;
@@ -73,6 +99,9 @@ namespace TACTLib.Core.Product.Tank {
             public int m_entryPatchRecordCount;
             public int m_entryCount;
             public uint m_magic;
+        
+            public const uint UNENCRYPTED_MAGIC = 0x666D63;
+            public const int ENCRYPTED_MAGIC = 0x636D66;
 
             public uint GetNonEncryptedMagic() {
                 if (!IsEncrypted()) return m_magic;
@@ -84,6 +113,8 @@ namespace TACTLib.Core.Product.Tank {
             }
 
             public bool IsEncrypted() {
+                // important to keep as equality, rather than inequality
+                // it's "is encrypted cmf" - APM format is using same header with different magic
                 return (m_magic >> 8) == ENCRYPTED_MAGIC;
             }
         }
@@ -94,21 +125,56 @@ namespace TACTLib.Core.Product.Tank {
         public AssetPackageManifest.Entry[] m_entries = null!;
         public HashData[] m_hashList = null!;
 
-        // ReSharper disable once InconsistentNaming
-        public const int ENCRYPTED_MAGIC = 0x636D66; // todo: use the thingy again?
+        private static bool TryReadHeader(Stream stream, Func<Stream, CMFHeader> readHeader, byte minVersion, uint expectedMagic, out CMFHeader header)
+        {
+            stream.Position = 0;
+            header = readHeader(stream);
+
+            var magic = header.GetNonEncryptedMagic() & 0xFFFFFF;
+            if (magic != expectedMagic)
+            {
+                // footer magic isn't in the right place, we can't check the version
+                return false;
+            }
+
+            var version = header.GetVersion();
+            if (version == 0)
+            {
+                // sanity check
+                return false;
+            }
+            if (version < minVersion)
+            {
+                // in case the structures happen to have the same offsets
+                return false;
+            }
+
+            return true;
+        }
+
+        public static CMFHeader ReadHeader(Stream stream, uint expectedMagic=CMFHeader.UNENCRYPTED_MAGIC)
+        {
+            // todo: same todos as ReadHeader in ResourceGraph
+            
+            CMFHeader header;
+            if (!TryReadHeader(stream, static stream => stream.Read<CMFHeader>(), 26, expectedMagic, out header) &&
+                !TryReadHeader(stream, static stream => stream.Read<CMFHeader23>().Upgrade(), 23, expectedMagic, out header) &&
+                !TryReadHeader(stream, static stream => stream.Read<CMFHeader22>().Upgrade(), 22, expectedMagic, out header))
+            {
+                // whatever, just try
+                stream.Position = 0;
+                header = stream.Read<CMFHeader>();
+                
+                Logger.Error(nameof(ContentManifestFile), $"CMF header not recognised - 0x{header.m_magic:X8}");
+            }
+
+            return header;
+        }
 
         public ContentManifestFile(ClientHandler client, Stream stream, string name) {
             m_name = name;
             using (BinaryReader reader = new BinaryReader(stream)) {
-                m_header = reader.Read<CMFHeader>();
-                if (m_header.m_buildVersion < ProductHandler_Tank.VERSION_148_PTR) { // before 1.48
-                    stream.Position = 0;
-                    m_header = reader.Read<CMFHeader25>().Upgrade();
-                }
-
-                if (m_header.m_buildVersion >= 12923648 || m_header.m_buildVersion < 52320) {
-                    throw new NotSupportedException("Overwatch 1.29 or earlier is not supported");
-                }
+                m_header = ReadHeader(stream);
 
                 if (m_header.IsEncrypted()) {
                     using (var decryptedReader = ManifestCryptoHandler.GetDecryptedReader(name, "CMF", m_header, m_header.m_buildVersion, client.Product, stream))

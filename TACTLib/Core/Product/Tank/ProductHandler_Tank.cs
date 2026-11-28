@@ -166,7 +166,7 @@ namespace TACTLib.Core.Product.Tank {
             if (!m_usingResourceGraph) {
                 if (m_packageManifest == null) throw new NullReferenceException(nameof(m_packageManifest));
 
-                for (var i = 0; i < m_packageManifest.m_header.m_packageCount; i++) {
+                for (var i = 0; i < m_packageManifest.m_packageRecords.Length; i++) {
                     var records = m_packageManifest.m_packageRecords[i];
 
                     for (var j = 0; j < records.Length; j++) {

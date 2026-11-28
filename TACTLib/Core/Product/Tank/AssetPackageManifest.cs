@@ -8,18 +8,7 @@ using TACTLib.Helpers;
 
 namespace TACTLib.Core.Product.Tank {
     public class AssetPackageManifest {
-        [StructLayout(LayoutKind.Sequential, Pack = 4)]
-        public struct APMHeader {
-            public ulong m_buildVersion;
-            public uint m_unknown1;
-            public uint m_unknown2;
-            public uint m_unknown3;
-            public uint m_unknown4;
-            public int m_packageCount;
-            public uint m_unknown5;
-            public int m_entryCount;
-            public uint m_checksum; // ?
-        }
+        public const uint MAGIC = 0x725E13;
 
         [StructLayout(LayoutKind.Sequential, Pack = 4)]
         public struct Entry {
@@ -71,7 +60,7 @@ namespace TACTLib.Core.Product.Tank {
         }
 
         public string m_name;
-        public APMHeader m_header;
+        public ContentManifestFile.CMFHeader m_header;
         public Entry[] m_entries;
         public PackageEntry[] m_packageEntries;
         public PackageHeader[] m_packages;
@@ -83,32 +72,35 @@ namespace TACTLib.Core.Product.Tank {
             var cmf = tankHandler.m_rootContentManifest;
 
             using (BinaryReader reader = new BinaryReader(stream)) {
-                m_header = reader.Read<APMHeader>();
+                // header is the same as content manifests
+                // probably a generic "client manifest" header
+                // the history of these formats is intertwined
+                m_header = ContentManifestFile.ReadHeader(stream, MAGIC);
 
-                if (m_header.m_buildVersion >= 12923648 || m_header.m_buildVersion < 52320) {
+                if (m_header.m_buildVersion < 52320) {
                     throw new NotSupportedException("Overwatch 1.29 or earlier is not supported");
                 }
 
                 m_entries = reader.ReadArray<Entry>(m_header.m_entryCount);
-                m_packageEntries = reader.ReadArray<PackageEntry>(m_header.m_packageCount);
+                m_packageEntries = reader.ReadArray<PackageEntry>(m_header.m_dataCount);
 
                 if (!VerifyEntries(cmf)) {
                     Logger.Debug("APM", "Entry hash invalid. IV may be wrong");
                 }
 
-                m_packages = new PackageHeader[m_header.m_packageCount];
-                m_packageRecords = new PackageRecord[m_header.m_packageCount][];
-                m_packageBundles = new ulong[m_header.m_packageCount][];
+                m_packages = new PackageHeader[m_packageEntries.Length];
+                m_packageRecords = new PackageRecord[m_packageEntries.Length][];
+                m_packageBundles = new ulong[m_packageEntries.Length][];
 
                 var c = 0;
                 using (PerfCounter _ = new PerfCounter("APM:LoadPackages"))
-                    Parallel.For(0, m_header.m_packageCount, new ParallelOptions {
+                    Parallel.For(0, m_packageEntries.Length, new ParallelOptions {
                         MaxDegreeOfParallelism = 4
                     }, i => {
                         c++;
                         if (c % 1000 == 0) {
                             if (!Console.IsOutputRedirected) {
-                                Console.Out.Write($"Loading packages: {Math.Floor(c / (float) m_header.m_packageCount * 10000) / 100:F0}% ({c}/{m_header.m_packageCount})\r");
+                                Console.Out.Write($"Loading packages: {Math.Floor(c / (float) m_packageEntries.Length * 10000) / 100:F0}% ({c}/{m_packageEntries.Length})\r");
                             }
                         }
 
